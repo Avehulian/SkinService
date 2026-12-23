@@ -165,6 +165,9 @@ namespace SkinService.Views
                     _nextPlayerRefresh = Time.unscaledTime + 1f;
 
                     Model?.RefreshFromGameWorld();
+
+                    if (Model != null && Model.Solver == null && Model.SkinCount == 0)
+                        Model.EnsureCatalog();
                 }
             }
             catch (Exception exception)

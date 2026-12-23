@@ -77,6 +77,9 @@ namespace SkinService.Models
 
         public PlayerSkinModel CurrentPlayerSkin => IsScav ? ScavPlayerSkin : PlayerSkin;
 
+        public int SkinCount => (BodySkins?.Length ?? 0) + (FeetSkins?.Length ?? 0) + (HeadSkins?.Length ?? 0) +
+                                (HandsSkins?.Length ?? 0) + (Voices?.Length ?? 0);
+
         private SkinServiceModel()
         {
         }
