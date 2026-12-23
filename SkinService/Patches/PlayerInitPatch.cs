@@ -31,8 +31,6 @@ namespace SkinService.Patches
 
                 if (__instance.IsYourPlayer)
                     model.SetLocalPlayer(__instance);
-                else
-                    model.AddOtherPlayer(__instance);
             }
             catch (Exception exception)
             {

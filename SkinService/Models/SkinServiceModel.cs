@@ -43,8 +43,6 @@ namespace SkinService.Models
 
         public PlayerSkinModel ScavPlayerSkin;
 
-        public readonly List<PlayerSkinModel> OtherPlayerSkinList = new();
-
         public bool IsScav;
 
         public SkinModel[] BodySkins;
@@ -421,37 +419,16 @@ namespace SkinService.Models
         }
 
         /// <summary>
-        ///     Rebuilds the player lists from the live <see cref="GameWorld" />. Called when the
-        ///     window opens and once per second while it is visible, so players that spawned while
-        ///     the window was closed still show up.
+        ///     Picks up the local player from the live <see cref="GameWorld" />. Called when the
+        ///     window opens and once per second while it is visible.
         /// </summary>
         public void RefreshFromGameWorld()
         {
             var gameWorld = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance : null;
-
-            if (gameWorld == null)
-            {
-                ClearOtherPlayers();
-                return;
-            }
-
-            var mainPlayer = gameWorld.MainPlayer;
+            var mainPlayer = gameWorld?.MainPlayer;
 
             if (mainPlayer != null)
                 SetLocalPlayer(mainPlayer);
-
-            var players = gameWorld.AllAlivePlayersList;
-
-            if (players == null)
-                return;
-
-            foreach (var player in players)
-            {
-                if (player == null || player == mainPlayer)
-                    continue;
-
-                AddOtherPlayer(player);
-            }
         }
 
         public void SetLocalPlayer(Player player)
@@ -478,25 +455,6 @@ namespace SkinService.Models
             playerSkin.Player = player;
         }
 
-        public void AddOtherPlayer(Player player)
-        {
-            if (player == null)
-                return;
-
-            if (OtherPlayerSkinList.Any(x => x.Player == player))
-                return;
-
-            OtherPlayerSkinList.Add(new PlayerSkinModel(player));
-        }
-
-        public void ClearOtherPlayers()
-        {
-            if (OtherPlayerSkinList.Count == 0)
-                return;
-
-            OtherPlayerSkinList.Clear();
-        }
-
         public bool TryGetCurrentSkin(EBodyModelPart bodyPart, out MongoID id)
         {
             id = default;
@@ -504,11 +462,6 @@ namespace SkinService.Models
             var customization = CurrentPlayerSkin?.Customization;
 
             return customization != null && customization.TryGetValue(bodyPart, out id);
-        }
-
-        public PlayerSkinModel GetOtherPlayer(int index)
-        {
-            return index >= 0 && index < OtherPlayerSkinList.Count ? OtherPlayerSkinList[index] : null;
         }
 
         #endregion
@@ -550,66 +503,6 @@ namespace SkinService.Models
             catch (Exception exception)
             {
                 SkinServicePlugin.LogSource?.LogError("ApplyToSelf failed: " + exception);
-                Status("Failed to apply skin, see the log.");
-            }
-        }
-
-        public void ApplyToOtherPlayer(int index, Selection selection)
-        {
-            var target = GetOtherPlayer(index);
-
-            if (target == null)
-            {
-                Status("No other player selected.");
-                return;
-            }
-
-            ApplyToOtherAsync(target, selection, false);
-        }
-
-        public void ApplyToAllOtherPlayers(Selection selection)
-        {
-            var targets = OtherPlayerSkinList.ToArray();
-
-            if (targets.Length == 0)
-            {
-                Status("No other players in the raid.");
-                return;
-            }
-
-            ApplyToOtherAsync(targets[0], selection, true);
-        }
-
-        private async void ApplyToOtherAsync(PlayerSkinModel firstTarget, Selection selection, bool all)
-        {
-            try
-            {
-                if (!selection.IsComplete)
-                {
-                    Status("Select a body, feet, head and hands skin first.");
-                    return;
-                }
-
-                var targets = all
-                    ? OtherPlayerSkinList.ToArray()
-                    : new[] { firstTarget };
-
-                foreach (var target in targets)
-                {
-                    if (target?.Profile == null)
-                        continue;
-
-                    ApplyCustomization(target, selection);
-                    await RefreshVisualsAsync(target, selection);
-                }
-
-                Status(all
-                    ? $"Applied to {targets.Length} player(s)."
-                    : $"Applied to {firstTarget.Nickname}.");
-            }
-            catch (Exception exception)
-            {
-                SkinServicePlugin.LogSource?.LogError("ApplyToOtherPlayer failed: " + exception);
                 Status("Failed to apply skin, see the log.");
             }
         }

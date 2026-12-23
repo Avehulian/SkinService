@@ -37,7 +37,6 @@ namespace SkinService
             TryEnable(new CustomizationSolverFallbackPatch());
             TryEnable(new ApplicationLoadedPatch());
             TryEnable(new PlayerInitPatch());
-            TryEnable(new GameWorldDisposePatch());
 
             LogSource.LogInfo($"SkinService {Version} loaded");
         }

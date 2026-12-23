@@ -29,8 +29,6 @@ namespace SkinService.Models
 
         public readonly ConfigEntry<int> KeyLastVoiceIndex;
 
-        public readonly ConfigEntry<int> KeyLastOtherPlayerIndex;
-
         private SettingsModel(ConfigFile configFile)
         {
             KeySkinServiceShortcut = configFile.Bind(MainSettings, "Skin Service Shortcut",
@@ -49,7 +47,6 @@ namespace SkinService.Models
             KeyLastHeadIndex = configFile.Bind(MainSettings, "Last Head Index", -1);
             KeyLastHandsIndex = configFile.Bind(MainSettings, "Last Hands Index", -1);
             KeyLastVoiceIndex = configFile.Bind(MainSettings, "Last Voice Index", -1);
-            KeyLastOtherPlayerIndex = configFile.Bind(MainSettings, "Last Other Player Index", -1);
 
             var localizedHelper = LocalizedHelper.Instance;
 

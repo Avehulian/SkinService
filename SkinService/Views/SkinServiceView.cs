@@ -19,7 +19,11 @@ namespace SkinService.Views
     {
         private const float WindowWidth = 520f;
 
-        private const float WindowHeight = 664f;
+        private const float WindowHeight = 320f;
+
+        private const float PickerWidth = 520f;
+
+        private const float PickerHeight = 420f;
 
         private const float RowHeight = 32f;
 
@@ -51,8 +55,6 @@ namespace SkinService.Views
 
         private readonly Dictionary<EBodyModelPart, RowControl> _rows = new();
 
-        private RowControl _otherPlayerRow;
-
         private GameObject _canvasObject;
 
         private RectTransform _windowRect;
@@ -60,6 +62,8 @@ namespace SkinService.Views
         private GameObject _window;
 
         private GameObject _picker;
+
+        private RectTransform _pickerRect;
 
         private RectTransform _pickerContent;
 
@@ -85,7 +89,7 @@ namespace SkinService.Views
 
         private bool _dragging;
 
-        private Vector2 _dragOffset;
+        private Vector2 _lastMousePosition;
 
         private float _nextPlayerRefresh;
 
@@ -198,23 +202,37 @@ namespace SkinService.Views
                     localPoint.y >= _windowRect.rect.yMax - TitleHeight)
                 {
                     _dragging = true;
-                    _dragOffset = _windowRect.anchoredPosition - localPoint;
+                    _lastMousePosition = Input.mousePosition;
                 }
             }
 
             if (_dragging && Input.GetMouseButton(0))
             {
-                var localPoint = Vector2.zero;
+                // Move by the mouse delta (in canvas units) instead of an absolute offset, so a
+                // stale offset can never make the window jump.
+                var currentPosition = (Vector2)Input.mousePosition;
 
-                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_windowRect, Input.mousePosition, null,
-                        out localPoint))
-                {
-                    _windowRect.anchoredPosition = ClampToScreen(localPoint + _dragOffset);
-                }
+                _windowRect.anchoredPosition += (currentPosition - _lastMousePosition) / CanvasScaleFactor;
+                _lastMousePosition = currentPosition;
             }
 
-            if (Input.GetMouseButtonUp(0))
+            if (_dragging && Input.GetMouseButtonUp(0))
+            {
                 _dragging = false;
+
+                // Remember where the window was left.
+                Settings.KeyDefaultPosition.Value = _windowRect.anchoredPosition;
+            }
+        }
+
+        private float CanvasScaleFactor
+        {
+            get
+            {
+                var canvas = _canvasObject != null ? _canvasObject.GetComponent<Canvas>() : null;
+
+                return canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+            }
         }
 
         #endregion
@@ -238,6 +256,7 @@ namespace SkinService.Views
                 return;
 
             _visible = true;
+            _dragging = false;
 
             if (_titleLabel != null)
                 _titleLabel.text = LocalizedHelper.Instance.Localized("SkinService");
@@ -246,7 +265,9 @@ namespace SkinService.Views
             KeepCursorVisible();
             BlockPlayerInput();
 
-            _windowRect.anchoredPosition = ClampToScreen(Settings.KeyDefaultPosition.Value);
+            // The window keeps the position it was left at; it is only reset when it would
+            // be completely off screen (e.g. after a resolution change).
+            _windowRect.anchoredPosition = SanitizePosition(Settings.KeyDefaultPosition.Value);
 
             Model?.EnsureCatalog();
             Model?.LoadCustomNames();
@@ -269,6 +290,9 @@ namespace SkinService.Views
                 return;
 
             _visible = false;
+            _dragging = false;
+
+            Settings.KeyDefaultPosition.Value = _windowRect.anchoredPosition;
 
             SaveSelection();
 
@@ -389,8 +413,6 @@ namespace SkinService.Views
 
                 y += RowHeight + RowSpacing;
             }
-
-            _otherPlayerRow = BuildRow(_window.transform, "Other Player", y, OpenOtherPlayerPicker);
         }
 
         private RowControl BuildRow(Transform parent, string labelText, float y, Action onClick)
@@ -407,7 +429,8 @@ namespace SkinService.Views
 
         private void BuildActions()
         {
-            var y = WindowHeight - 112f;
+            // Right below the last row (Voice), not at the bottom of the window.
+            var y = FirstRowY + 5 * (RowHeight + RowSpacing) + 10f;
 
             var applyPmc = UiFactory.Button("Apply PMC", _window.transform, "Apply to PMC",
                 () => ApplyToSelf(false));
@@ -416,18 +439,6 @@ namespace SkinService.Views
             var applyScav = UiFactory.Button("Apply Scav", _window.transform, "Apply to Scav",
                 () => ApplyToSelf(true));
             UiFactory.Place(applyScav.gameObject, 14f + 248f, y, 240f, 32f);
-
-            y += 40f;
-
-            var applyOther = UiFactory.Button("Apply Other", _window.transform, "Apply to Selected Player",
-                () => ApplyToOther(false));
-            UiFactory.Place(applyOther.gameObject, 14f, y, ContentWidth - 14f, 32f);
-
-            y += 40f;
-
-            var applyAll = UiFactory.Button("Apply All", _window.transform, "Apply to All Other Players",
-                () => ApplyToOther(true));
-            UiFactory.Place(applyAll.gameObject, 14f, y, ContentWidth - 14f, 32f);
         }
 
         private void BuildPicker(Transform parent)
@@ -435,10 +446,11 @@ namespace SkinService.Views
             _picker = UiFactory.Panel("SkinServicePicker", parent, UiFactory.PanelColor);
 
             var rect = _picker.GetComponent<RectTransform>();
+            _pickerRect = rect;
             rect.anchorMin = new Vector2(0.5f, 0.5f);
             rect.anchorMax = new Vector2(0.5f, 0.5f);
             rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.sizeDelta = new Vector2(WindowWidth, WindowHeight);
+            rect.sizeDelta = new Vector2(PickerWidth, PickerHeight);
             rect.anchoredPosition = Vector2.zero;
 
             _pickerTitle = UiFactory.Text("Picker Title", _picker.transform, string.Empty, 20f,
@@ -449,7 +461,7 @@ namespace SkinService.Views
             UiFactory.Place(close.gameObject, WindowWidth - 46f, 8f, 32f, 32f);
 
             var scrollObject = UiFactory.Create("Scroll", _picker.transform);
-            UiFactory.Place(scrollObject, 8f, 48f, WindowWidth - 16f, WindowHeight - 100f);
+            UiFactory.Place(scrollObject, 8f, 48f, PickerWidth - 16f, PickerHeight - 60f);
 
             var scroll = scrollObject.AddComponent<ScrollRect>();
 
@@ -536,37 +548,6 @@ namespace SkinService.Views
             return -1;
         }
 
-        private void OpenOtherPlayerPicker()
-        {
-            var model = Model;
-
-            if (model == null)
-                return;
-
-            model.RefreshFromGameWorld();
-
-            var players = model.OtherPlayerSkinList;
-
-            if (players.Count == 0)
-            {
-                UpdateStatus("No other players in the raid.");
-                return;
-            }
-
-            var entries = new List<PickerEntry>(players.Count);
-
-            for (var i = 0; i < players.Count; i++)
-            {
-                entries.Add(new PickerEntry { Label = players[i].Nickname, Index = i });
-            }
-
-            OpenPickerList("Other Player", players.Count, entries, playerIndex =>
-            {
-                _otherPlayerRow.Index = playerIndex;
-                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, players[playerIndex].Nickname);
-            }, _otherPlayerRow.Index);
-        }
-
         private void OpenPickerList(string title, int total, List<PickerEntry> entries, Action<int> onSelect,
             int selectedIndex)
         {
@@ -578,6 +559,10 @@ namespace SkinService.Views
             _pickerFilter = string.Empty;
 
             RebuildPickerList();
+
+            // Open the list exactly over the window so nothing appears to move.
+            if (_pickerRect != null)
+                _pickerRect.anchoredPosition = _windowRect.anchoredPosition;
 
             _picker.SetActive(true);
             _picker.transform.SetAsLastSibling();
@@ -718,19 +703,6 @@ namespace SkinService.Views
             Model?.ApplyToSelf(selection, isScav);
         }
 
-        private void ApplyToOther(bool all)
-        {
-            var selection = GetSelection();
-
-            if (selection == null)
-                return;
-
-            if (all)
-                Model?.ApplyToAllOtherPlayers(selection);
-            else
-                Model?.ApplyToOtherPlayer(_otherPlayerRow.Index, selection);
-        }
-
         #endregion
 
         #region Selection sync
@@ -772,21 +744,6 @@ namespace SkinService.Views
                 UiFactory.SetButtonText(row.ValueButton, skins[index].LocalizationName);
             }
 
-            if (model.OtherPlayerSkinList.Count > 0)
-            {
-                var index = Settings.KeyLastOtherPlayerIndex.Value;
-
-                if (index < 0 || index >= model.OtherPlayerSkinList.Count)
-                    index = 0;
-
-                _otherPlayerRow.Index = index;
-                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, model.OtherPlayerSkinList[index].Nickname);
-            }
-            else
-            {
-                _otherPlayerRow.Index = -1;
-                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, "-");
-            }
         }
 
         private static int FindIndex(SkinModel[] skins, MongoID id)
@@ -830,7 +787,6 @@ namespace SkinService.Views
             settings.KeyLastHeadIndex.Value = GetIndex(EBodyModelPart.Head);
             settings.KeyLastHandsIndex.Value = GetIndex(EBodyModelPart.Hands);
             settings.KeyLastVoiceIndex.Value = GetIndex(EBodyModelPart.Voice);
-            settings.KeyLastOtherPlayerIndex.Value = _otherPlayerRow.Index;
         }
 
         #endregion
@@ -899,16 +855,27 @@ namespace SkinService.Views
             _cursorSaved = false;
         }
 
-        private Vector2 ClampToScreen(Vector2 position)
+        /// <summary>
+        ///     Only resets the position when the window would be completely off screen,
+        ///     so the window never moves on its own.
+        /// </summary>
+        private Vector2 SanitizePosition(Vector2 position)
         {
-            var canvas = _canvasObject != null ? _canvasObject.GetComponent<Canvas>() : null;
-            var scaleFactor = canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+            var canvasRect = _canvasObject != null ? _canvasObject.GetComponent<RectTransform>() : null;
+            var canvasWidth = canvasRect != null ? canvasRect.rect.width : 0f;
+            var canvasHeight = canvasRect != null ? canvasRect.rect.height : 0f;
 
-            var maxX = Mathf.Max(0f, Screen.width / scaleFactor * 0.5f - WindowWidth * 0.5f);
-            var maxY = Mathf.Max(0f, Screen.height / scaleFactor * 0.5f - WindowHeight * 0.5f);
+            if (canvasWidth <= 0f || canvasHeight <= 0f)
+                return position;
 
-            position.x = Mathf.Clamp(position.x, -maxX, maxX);
-            position.y = Mathf.Clamp(position.y, -maxY, maxY);
+            canvasWidth = Mathf.Max(canvasWidth, WindowWidth);
+            canvasHeight = Mathf.Max(canvasHeight, WindowHeight);
+
+            var maxX = canvasWidth * 0.5f + WindowWidth * 0.5f;
+            var maxY = canvasHeight * 0.5f + WindowHeight * 0.5f;
+
+            if (Mathf.Abs(position.x) > maxX || Mathf.Abs(position.y) > maxY)
+                return Vector2.zero;
 
             return position;
         }

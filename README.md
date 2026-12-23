@@ -1,6 +1,6 @@
 # SkinService
 
-Change your own and other players' skins and voices in SPT.
+Change your own skins and voice in SPT.
 
 Updated for **SPT 5.0.0 (SPTushonka 5.0 / IL2CPP / EFT 1.3.5.1)**.
 
@@ -33,10 +33,8 @@ The default shortcut is **F9**; change it in `BepInEx/config/com.kmyuhkyuk.SkinS
   customization item the server knows, including clothing added by other server mods.
 - **Apply to PMC** / **Apply to Scav** saves the choice to your profile and re-skins your
   player immediately (in the hideout and in a raid).
-- **Other Player** lists everyone else in the raid. **Apply to Selected Player** or
-  **Apply to All Other Players** re-skins them client-side.
-- The window can be dragged by its title bar. The position, sorting order and language
-  are config entries.
+- The window can be dragged by its title bar and remembers where you left it. The
+  position, sorting order and language are config entries.
 
 ## Building
 

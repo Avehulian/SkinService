@@ -71,11 +71,10 @@ BepInXDX did), rebuild, and check that every patch still applies.
 | `CustomizationSolverPatch` | `CustomizationSolver..ctor(Dictionary<MongoID, BaseCustomizationItem>)` | capture the live solver and build the skin catalog |
 | `CustomizationSolverFallbackPatch` | `PlayerBody.SetCustomizationSkins(BodyCustomization, CustomizationSolver)` | pick the solver up if the constructor patch did not run |
 | `ApplicationLoadedPatch` | `TarkovApplication.OnApplicationLoaded(bool)` | read the PMC/scav profiles for the main menu |
-| `PlayerInitPatch` | `Player.Init(..., SeasonalRewardController)` | register the local player and every other player/bot |
-| `GameWorldDisposePatch` | `GameWorld.Dispose()` | clear the other-player list when the raid ends |
+| `PlayerInitPatch` | `Player.Init(..., SeasonalRewardController)` | register the local player |
 
-The window also rescans `GameWorld.AllAlivePlayersList` once per second while it is open, so a
-patch that never fires (inlining) only delays the list instead of breaking it.
+The window also picks the local player out of `GameWorld.MainPlayer` once per second while it
+is open, so a patch that never fires (inlining) only delays it instead of breaking it.
 
 ### IL2CPP details that mattered
 
@@ -158,5 +157,5 @@ and `SkinService.zip` with the same contents.
 3. Press F9 in the main menu/hideout: the window appears, rows list body/feet/head/hands/voice.
 4. Apply to PMC, then check the character screen; re-open the window and confirm the rows show
    the new items.
-5. Enter a raid, press F9, pick an "Other Player", apply, and confirm their model changes.
+5. Enter a raid, press F9, apply a skin, and confirm your own model changes.
 6. Quit the raid and the game; the game should close normally (no IL2CPP thread left behind).
