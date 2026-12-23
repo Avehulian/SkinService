@@ -29,8 +29,8 @@ namespace SkinService
         public string Name { get; init; } = "SkinService";
         public string Author { get; init; } = "kmyuhkyuk";
         public List<string>? Contributors { get; init; }
-        public SemanticVersioning.Version Version { get; init; } = new("1.6.0");
-        public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
+        public SemanticVersioning.Version Version { get; init; } = new("2.0.0");
+        public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0");
         public List<string>? Incompatibilities { get; init; }
         public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
         public string? Url { get; init; } = "https://github.com/kmyuhkyuk/SkinService";
@@ -353,8 +353,14 @@ namespace SkinService
             if (properties == null)
                 return null;
 
-            var prefab = properties.Prefab as SPTarkov.Server.Core.Models.Eft.Common.Tables.Prefab ??
-                         properties.AssetPath;
+            // 5.0 models the prefab as a union: either a bundle path string or a Prefab object.
+            var prefab = properties.Prefab?.Value switch
+            {
+                SPTarkov.Server.Core.Models.Eft.Common.Tables.Prefab prefabValue => prefabValue,
+                string path when !string.IsNullOrWhiteSpace(path) =>
+                    new SPTarkov.Server.Core.Models.Eft.Common.Tables.Prefab { Path = path, Rcid = string.Empty },
+                _ => properties.AssetPath
+            };
 
             if (prefab == null || string.IsNullOrWhiteSpace(prefab.Path))
                 return null;

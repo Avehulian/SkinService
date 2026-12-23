@@ -1,57 +1,41 @@
-#if !UNITY_EDITOR
-
-using System.Collections;
+using Diz.Binding;
 using EFT;
 using EFT.InventoryLogic;
-using KmyTarkovReflection;
 
 namespace SkinService.Models
 {
-    internal class PlayerSkinModel
+    internal sealed class PlayerSkinModel
     {
-        public Player Player;
-
-        public PlayerBody PlayerBody => Player.PlayerBody;
-
         public readonly Profile Profile;
 
-        public ProfileInfo InfoClass => Profile.Info;
-
-        public IDictionary Customization =>
-            ReflectionModel.Instance.RefCustomization.GetValue(Profile);
-
-        public string Nickname => Profile.Nickname;
-
-        public object Inventory => RefInventory.GetValue(Profile);
-
-        public object Equipment => RefEquipment.GetValue(Inventory);
-
-        public object ItemInHands => ReflectionModel.Instance.RefItemInHands.GetValue(Player);
-
-        public EPlayerSide Side => InfoClass.Side;
-
-        public int PlayerId => Player.PlayerId;
-
-        public EPointOfView PointOfView => Player.PointOfView;
-
-        // Reflection helpers for Inventory and Equipment (replacing removed _InventoryHelper)
-        private static readonly RefHelper.FieldRef<Profile, object> RefInventory =
-            RefHelper.FieldRef<Profile, object>.Create("Inventory");
-
-        private static readonly RefHelper.FieldRef<object, object> RefEquipment =
-            RefHelper.FieldRef<object, object>.Create(typeof(EFT.InventoryLogic.Inventory), "Equipment");
+        public Player Player;
 
         public PlayerSkinModel(Profile profile)
         {
             Profile = profile;
         }
 
-        public PlayerSkinModel(Player player)
+        public PlayerSkinModel(Player player) : this(player.Profile)
         {
             Player = player;
-            Profile = player.Profile;
         }
+
+        public PlayerBody PlayerBody => Player?.PlayerBody;
+
+        public ProfileInfo InfoClass => Profile?.Info;
+
+        public BodyCustomization Customization => Profile?.Customization;
+
+        public string Nickname => Profile != null ? Profile.Nickname : string.Empty;
+
+        public InventoryEquipment Equipment => Profile?.Inventory?.Equipment;
+
+        public BindableState<Item> ItemInHands => Player?._itemInHands;
+
+        public EPlayerSide Side => InfoClass != null ? InfoClass.Side : EPlayerSide.Savage;
+
+        public int PlayerId => Player != null ? Player.PlayerId : 0;
+
+        public EPointOfView PointOfView => Player != null ? Player.PointOfView : EPointOfView.ThirdPerson;
     }
 }
-
-#endif

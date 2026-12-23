@@ -1,75 +1,57 @@
-#if !UNITY_EDITOR
-
-using BepInEx;
-using SkinService.Attributes;
+using System;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using SkinService.Models;
+using SkinService.Patches;
+using SkinService.Views;
+using SPTushonka.Reflection.Patching;
 
 namespace SkinService
 {
-    [BepInPlugin("com.kmyuhkyuk.SkinService", "SkinService", "1.6.0")]
-    [BepInDependency("com.dustinmoon78.kmytarkovapi", "2.0.0")]
-    [EFTConfigurationPluginAttributes("https://hub.sp-tarkov.com/files/file/781-skin-service")]
-    public partial class SkinServicePlugin : BaseUnityPlugin
+    [BepInEx.BepInPlugin(Guid, "SkinService", Version)]
+    [BepInEx.BepInDependency("com.sptushonka.core")]
+    public sealed class SkinServicePlugin : BasePlugin
     {
-        internal static readonly BepInEx.Logging.ManualLogSource Log =
-            BepInEx.Logging.Logger.CreateLogSource("SkinService");
+        public const string Guid = "com.kmyuhkyuk.SkinService";
 
-        private void Awake()
+        public const string Version = "2.0.0";
+
+        internal static ManualLogSource LogSource;
+
+        internal static SkinServicePlugin Instance;
+
+        public override void Load()
         {
-            Log.LogInfo("Awake");
+            Instance = this;
+            LogSource = Log;
+
+            LogSource.LogInfo($"SkinService {Version} loading (SPT 5.0 / IL2CPP)");
 
             SettingsModel.Create(Config);
-
             SkinServiceModel.Create();
+
+            // Owns the window and the shortcut check.
+            AddComponent<SkinServiceView>();
+
+            TryEnable(new CustomizationSolverPatch());
+            TryEnable(new CustomizationSolverFallbackPatch());
+            TryEnable(new ApplicationLoadedPatch());
+            TryEnable(new PlayerInitPatch());
+            TryEnable(new GameWorldDisposePatch());
+
+            LogSource.LogInfo($"SkinService {Version} loaded");
         }
 
-        private void Start()
+        private static void TryEnable(ModulePatch patch)
         {
             try
             {
-                var reflectionModel = ReflectionModel.Instance;
-
-                reflectionModel.CustomizationClassConstructor.Add(this, nameof(CustomizationClassConstructor));
-                reflectionModel.AfterApplicationLoaded.Add(this, nameof(AfterApplicationLoaded));
-                reflectionModel.PlayerInit.Add(this, nameof(PlayerInit));
-                reflectionModel.GameWorldDispose.Add(this, nameof(GameWorldDispose));
-
-                Log.LogInfo("Hooks registered");
+                patch.Enable();
             }
-            catch (System.Exception ex)
+            catch (Exception exception)
             {
-                Log.LogError("Start failed: " + ex);
-            }
-        }
-
-        private void Update()
-        {
-            if (SettingsModel.Instance.KeySkinServiceShortcut.Value.IsDown())
-            {
-                Log.LogInfo("Shortcut pressed");
-
-                var model = SkinServiceModel.Instance;
-                var view = model.UiView;
-
-                if (view == null)
-                {
-                    Log.LogWarning("UI view missing, recreating");
-
-                    model.CreateUi();
-                    view = model.UiView;
-                }
-
-                if (view != null)
-                {
-                    view.Toggle();
-                }
-                else
-                {
-                    model.OpenSkinServiceView?.Invoke();
-                }
+                LogSource.LogError($"Failed to enable {patch.GetType().Name}: {exception}");
             }
         }
     }
 }
-
-#endif

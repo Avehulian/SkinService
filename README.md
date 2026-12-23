@@ -2,94 +2,95 @@
 
 Change your own and other players' skins and voices in SPT.
 
-Ported to **SPT 4.1.6 (SPTushonka 4.1.6 / EFT 0.16.9.5.40743)**.
+Updated for **SPT 5.0.0 (SPTushonka 5.0 / IL2CPP / EFT 1.3.5.1)**.
 
 ## Version
 
-- **SPT:** 4.1.6
-- **Client API:** KmyTarkovApi 2.0.0 (SPT 4.1 port, included in `Release/`)
-- **Mod version:** 1.6.0
-
-## Dependencies
-
-- BepInEx 5 (bundled with SPT 4.1.6)
-- [KmyTarkovApi](https://github.com/kmyuhkyuk/KmyTarkovApi) 2.0.0 - included, required
-- .NET 10 runtime (bundled with the SPT 4.1.6 server)
-
-Do **not** install the old EFTApi / KmyTarkovApi 1.x builds next to this version.
+- **SPT:** 5.0.0
+- **Client:** BepInEx 6 (BepInXDX) / IL2CPP, .NET 10
+- **Server:** SPT 5.0 C# server, .NET 10
+- **Mod version:** 2.0.0
 
 ## Installation
 
-Copy the contents of `Release/` into the game folder:
+Copy the contents of `Release/` (or the `SkinService.zip`) into the game folder:
 
 ```
-BepInEx/plugins/kmyuhkyuk-SkinService       (client plugin + UI bundle)
-BepInEx/plugins/kmyuhkyuk-KmyTarkovApi      (required API + settings UI)
-SPT_Runtime/user/mods/kmyuhkyuk-SkinService (server mod)
+BepInEx/plugins/kmyuhkyuk-SkinService        (client plugin + localized strings)
+SPT_Runtime/user/mods/kmyuhkyuk-SkinService  (server mod)
 ```
 
-The default shortcut is **F9**; rebind it in the KmyTarkovApi settings (F12) or open
-the window from the settings page.
+Nothing else is required. The client plugin no longer needs KmyTarkovApi: the
+configuration editor shipped with SPT 5.0 shows its settings, and the window itself is
+built from code (no AssetBundle).
+
+The default shortcut is **F9**; change it in `BepInEx/config/com.kmyuhkyuk.SkinService.cfg`.
+
+## Usage
+
+- Press **F9** to open the window.
+- Pick a body, feet, head, hands and voice. Each row opens a scrollable list with every
+  customization item the server knows, including clothing added by other server mods.
+- **Apply to PMC** / **Apply to Scav** saves the choice to your profile and re-skins your
+  player immediately (in the hideout and in a raid).
+- **Other Player** lists everyone else in the raid. **Apply to Selected Player** or
+  **Apply to All Other Players** re-skins them client-side.
+- The window can be dragged by its title bar. The position, sorting order and language
+  are config entries.
 
 ## Building
 
-### Requirements
+Requirements:
 
-- Visual Studio 2022 (MSBuild, .NET Framework 4.7.2 targeting pack) for the client plugin
-- .NET 10 SDK for the server mod
-- The SPT 4.1.6 client assemblies in `References/EFT/` (copy them from your SPT install; they are not committed)
+- .NET 10 SDK (`dotnet` on PATH)
+- Internet access for the NuGet restore (SP-Tushonka feed, see `nuget.config`)
 
-### Build
+No game install is needed to compile: both projects reference the published packages.
 
-Run `build_release.bat`. It builds:
+```bat
+build_release.bat
+```
 
-1. `SkinService/SkinService.csproj` - BepInEx client plugin
-2. `Build/SkinService_ServerMod_CSharp/SkinService_ServerMod.csproj` - SPT server mod
+It builds:
 
-and assembles the game-ready folder in `Release/`.
+1. `SkinService/SkinService.csproj` - client plugin (`net10.0`, BepInEx 6 / IL2CPP)
+2. `Build/SkinService_ServerMod_CSharp/SkinService_ServerMod.csproj` - server mod (`net10.0`, SPT 5.0)
 
-`References/KmyTarkov*.dll` are the prebuilt KmyTarkovApi 2.0 assemblies (built from the
-SPT 4.1 branch of [KmyTarkovApi](https://github.com/kmyuhkyuk/KmyTarkovApi)). Rebuild them
-against a newer client by building the four KmyTarkov projects and copying the DLLs into
-`References/` (and `Output/KmyTarkovApi_Plugin/`).
+and writes `Release/` plus `SkinService.zip`.
 
-## What changed in the 4.1.6 port
+Package versions are pinned in the two `.csproj` files:
 
-Client:
+| Package | Version |
+|---|---|
+| `BepInEx.Unity.IL2CPP` | `6.0.0-be.94` |
+| `EscapeFromTushonka.GameLibs` | `1.3.5.1-48982.8` |
+| `SPTushonka.Modules` | `5.0.0` |
+| `SPTushonka.Common` / `SPTushonka.DI` / `SPTushonka.Server.Core` | `5.0.0` |
 
-- KmyTarkovApi 2.0 replaced EFTApi/KmyTarkovApi 1.5 (the SPT 4.1 port of the API).
-- `CustomizationSolver` skin/voice templates are read from `ClothingTemplates` and the
-  private `_voices` dictionary (the 3.x `Templates`/`Voices` members no longer exist).
-- Voices are now stored in `Profile.Customization[EBodyModelPart.Voice]` (MongoID) instead
-  of `Profile.Info.Voice` (string).
-- Voice prefab paths come from the game's `InGameBundles.TakePhrasePath`.
-- Speaker initialization uses `BaseSpeaker.Init`.
-- Server requests go through `SPT.Common.Http.RequestHandler` (same as the game's SPT client).
-- `PlayerBody.Init` uses the 8-parameter 4.x overload.
-- Profile/session access uses `IEftSession.Profile` / `IEftSession.ProfileOfPet`.
-- Clothing names use the game localization table, with server-provided names for modded
-  clothing that has no locale entry.
+## What changed in the 5.0 port
 
-Server:
+See [PORT_NOTES.md](PORT_NOTES.md) for the full mapping. The short version:
 
-- Replaced the SPT 3.x TypeScript mod with a C# SPT 4.1.6 server mod
-  (`DynamicRouter` + `ProfileHelper` + `SaveServer`).
-- Routes: `/skin-service/pmc/change`, `/skin-service/pmc/voice/change`,
-  `/skin-service/scav/change`, `/skin-service/scav/voice/change`.
-- `/skin-service/names` returns display names from the live
-  `TemplateTable.Customization` dictionary, including clothing added by other server mods.
-- Writes Body/Feet/Head/Hands/Voice into the saved profile customization and persists it.
+- The client is now an IL2CPP BepInEx 6 plugin (`BasePlugin`, `SPTushonka.Reflection.Patching.ModulePatch`).
+- The KmyTarkovApi/KmyTarkovConfiguration dependency is gone; settings use BepInEx config.
+- The customization catalog is read directly from `CustomizationSolver` (`ClothingTemplates`,
+  `_headTemplates`, `_voices`), with a fallback hook on `PlayerBody.SetCustomizationSkins`.
+- The window is generated at runtime with uGUI/TextMeshPro, so the Unity 2022.3 UI bundle is
+  no longer used (and does not need to be rebuilt for Unity 6).
+- Server requests use `SPTushonka.Common.Http.RequestHandler`.
+- The server mod targets SPT 5.0 packages and `~5.0.0`.
 
-See [PORT_NOTES.md](PORT_NOTES.md) for the detailed API mapping.
+## Repository layout
+
+```
+SkinService/                     client plugin (BepInEx 6 / IL2CPP)
+Build/SkinService_ServerMod_CSharp/  server mod (SPT 5.0)
+Build/localized/                 client UI strings
+bundles/skinservice.bundle       legacy 4.1 UI bundle (unused since 2.0.0)
+build_release.bat                builds both projects and assembles Release/
+nuget.config                     SP-Tushonka + nuget.org feeds
+```
 
 ## Credits
 
-* Original mod: **kmyuhkyuk – [SkinService](https://github.com/kmyuhkyuk/SkinService)**
-* This fork originates from `kmyuhkyuk/SkinService` and is ported to SPT 4.1.6.
-* Bundled KmyTarkovApi 2.0 build: **dustinmoon78** (plugin GUID `com.dustinmoon78.kmytarkovapi`).
-
-Credits for original assets stay with their authors.
-
-## License
-
-See the [LICENSE](LICENSE) file.
+Original mod by [kmyuhkyuk](https://github.com/kmyuhkyuk/SkinService). GNU GPLv3.

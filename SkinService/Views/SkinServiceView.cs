@@ -1,472 +1,842 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using EFT;
+using SkinService.Helpers;
+using SkinService.Models;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
-#if !UNITY_EDITOR
-using System.Threading.Tasks;
-using SkinService.Models;
-using SkinService.Compat;
-using EFT;
-using KmyTarkovApi.Helpers;
-using Newtonsoft.Json;
-
-#endif
 
 namespace SkinService.Views
 {
-    public class SkinServiceView : MonoBehaviour
+    /// <summary>
+    ///     The Skin Service window. Everything is created from code (no AssetBundle), so the mod
+    ///     does not depend on a bundle that has to be rebuilt for every Unity version.
+    /// </summary>
+    public sealed class SkinServiceView : MonoBehaviour
     {
-        [SerializeField] private Transform windowRoot;
+        private const float WindowWidth = 520f;
 
-        [SerializeField] private Button closeButton;
+        private const float WindowHeight = 664f;
 
-        [SerializeField] private TMP_Text skinServiceName;
+        private const float RowHeight = 32f;
 
-        [SerializeField] private SkinServiceConfig bodySkin;
+        private const float RowSpacing = 6f;
 
-        [SerializeField] private SkinServiceConfig feetSkin;
+        private const float LabelWidth = 120f;
 
-        [SerializeField] private SkinServiceConfig headSkin;
+        private const float ContentWidth = WindowWidth - 24f;
 
-        [SerializeField] private SkinServiceConfig handsSkin;
+        private const float FirstRowY = 52f;
 
-        [SerializeField] private SkinServiceConfig voice;
+        private const float PickerItemHeight = 30f;
 
-        [SerializeField] private SkinServiceAction applyPlayerSkin;
+        private const float TitleHeight = 40f;
 
-        [SerializeField] private SkinServiceAction applyScavPlayerSkin;
-
-        [SerializeField] private SkinServiceConfig otherPlayer;
-
-        [SerializeField] private SkinServiceAction applyOtherPlayerSkin;
-
-        [SerializeField] private SkinServiceAction applyAllOtherPlayerSkin;
-
-        private bool State
+        private sealed class RowControl
         {
-            get => windowRoot.gameObject.activeSelf;
-            set
-            {
-                if (State == value)
-                    return;
+            public Button ValueButton;
 
-                SkinServicePlugin.Log.LogInfo("Window state -> " + value);
-
-#if !UNITY_EDITOR
-
-                if (value)
-                {
-                    _windowRect.anchoredPosition = SettingsModel.Instance.KeyDefaultPosition.Value;
-
-                    UpdateSkinService();
-                    RestoreSelection();
-                }
-                else
-                {
-                    SaveSelection();
-                }
-
-#endif
-
-                windowRoot.gameObject.SetActive(value);
-            }
+            public int Index;
         }
+
+        private sealed class PickerEntry
+        {
+            public string Label;
+
+            public int Index;
+        }
+
+        private readonly Dictionary<EBodyModelPart, RowControl> _rows = new();
+
+        private RowControl _otherPlayerRow;
+
+        private GameObject _canvasObject;
 
         private RectTransform _windowRect;
 
-        private bool _initialized;
+        private GameObject _window;
 
-#if !UNITY_EDITOR
+        private GameObject _picker;
+
+        private RectTransform _pickerContent;
+
+        private TextMeshProUGUI _pickerTitle;
+
+        private TextMeshProUGUI _statusLabel;
+
+        private TextMeshProUGUI _titleLabel;
+
+        private readonly List<PickerEntry> _pickerEntries = new();
+
+        private Action<int> _pickerCallback;
+
+        private bool _visible;
+
+        private bool _dragging;
+
+        private Vector2 _dragOffset;
+
+        private float _nextPlayerRefresh;
+
+        private CursorLockMode _savedLockMode;
+
+        private bool _savedCursorVisible;
+
+        private bool _cursorSaved;
+
+        private bool _savedIgnoreInput;
+
+        private bool _inputBlocked;
+
+        private bool _built;
+
+        public SkinServiceView(IntPtr pointer) : base(pointer)
+        {
+        }
+
+        public bool IsVisible => _visible;
+
+        private static SkinServiceModel Model => SkinServiceModel.Instance;
+
+        private static SettingsModel Settings => SettingsModel.Instance;
 
         private void Awake()
         {
-            SkinServicePlugin.Log.LogInfo("SkinServiceView.Awake windowRoot=" + (windowRoot != null));
+            DontDestroyOnLoad(gameObject);
+        }
 
-            _windowRect = windowRoot.GetComponent<RectTransform>();
+        private bool EnsureBuilt()
+        {
+            if (_built)
+                return true;
 
-            closeButton.onClick.AddListener(() => State = false);
-
-            UpdateLocalized();
-
-            bodySkin.Init("Body", () => UpdateSkinIndex(bodySkin, EBodyModelPart.Body));
-            feetSkin.Init("Feet", () => UpdateSkinIndex(feetSkin, EBodyModelPart.Feet));
-            headSkin.Init("Head", () => UpdateSkinIndex(headSkin, EBodyModelPart.Head));
-            handsSkin.Init("Hands", () => UpdateSkinIndex(handsSkin, EBodyModelPart.Hands));
-            voice.Init("Voice", () => UpdateVoiceIndex(voice));
-            otherPlayer.Init("Other Player");
-            applyPlayerSkin.Init("Apply Current Player Skin", () =>
+            try
             {
-                ChangeSelfSkin(bodySkin.CurrentIndex, feetSkin.CurrentIndex, headSkin.CurrentIndex,
-                    handsSkin.CurrentIndex, false);
-                ChangeSelfVoice(voice.CurrentIndex, false);
-            });
-            applyScavPlayerSkin.Init("Apply Scav Player Skin", () =>
+                Build();
+
+                return _built;
+            }
+            catch (Exception exception)
             {
-                ChangeSelfSkin(bodySkin.CurrentIndex, feetSkin.CurrentIndex, headSkin.CurrentIndex,
-                    handsSkin.CurrentIndex, true);
-                ChangeSelfVoice(voice.CurrentIndex, true);
-            });
-            applyOtherPlayerSkin.Init("Apply Other Player Skin",
-                () =>
-                {
-                    var otherPlayerIndex = otherPlayer.CurrentIndex;
+                SkinServicePlugin.LogSource?.LogError("Failed to build the Skin Service window: " + exception);
 
-                    ChangeOtherSkin(otherPlayerIndex, bodySkin.CurrentIndex, feetSkin.CurrentIndex,
-                        headSkin.CurrentIndex,
-                        handsSkin.CurrentIndex);
-                    ChangeOtherVoice(otherPlayerIndex, voice.CurrentIndex);
-                });
-            applyAllOtherPlayerSkin.Init("Apply All Other Player Skin",
-                () =>
-                {
-                    ChangeAllOtherSkin(bodySkin.CurrentIndex, feetSkin.CurrentIndex, headSkin.CurrentIndex,
-                        handsSkin.CurrentIndex);
-                    ChangeAllOtherVoice(voice.CurrentIndex);
-                });
+                return false;
+            }
         }
 
-        private void Start()
+        /// <summary>
+        ///     Re-asserts the cursor after the game had a chance to lock it again this frame.
+        /// </summary>
+        public void LateUpdate()
         {
-            Initialize();
-        }
-
-        private void OnApplicationQuit()
-        {
-            SaveSelection();
-        }
-
-        public void Initialize()
-        {
-            if (_initialized)
+            if (!_visible)
                 return;
 
-            _initialized = true;
-
-            SkinServicePlugin.Log.LogInfo("Initialize, activeInHierarchy=" + gameObject.activeInHierarchy);
-
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            skinServiceModel.UpdateSkinService = UpdateSkinService;
-            skinServiceModel.UpdateOtherPlayer = () =>
-            {
-                var oldIndex = otherPlayer.CurrentIndex;
-
-                otherPlayer.UpdateDropdown(skinServiceModel.OtherPlayerSkinList.Select(x => x.Nickname).ToList());
-
-                otherPlayer.CurrentIndex = oldIndex;
-            };
-            skinServiceModel.ClearOtherPlayer = otherPlayer.ClearDropdown;
-
-            skinServiceModel.OpenSkinServiceView = () =>
-            {
-                State = false;
-                State = true;
-            };
-
-            Helpers.LocalizedHelper.Instance.LanguageChange += UpdateLocalized;
+            KeepCursorVisible();
         }
+
+        #region Update
+
+        public void Update()
+        {
+            try
+            {
+                var settings = Settings;
+
+                if (settings == null)
+                    return;
+
+                if (settings.KeySkinServiceShortcut.Value.IsDown())
+                {
+                    Toggle();
+                }
+
+                if (!_visible)
+                    return;
+
+                KeepCursorVisible();
+                HandleDrag();
+
+                if (Time.unscaledTime >= _nextPlayerRefresh)
+                {
+                    _nextPlayerRefresh = Time.unscaledTime + 1f;
+
+                    Model?.RefreshFromGameWorld();
+                }
+            }
+            catch (Exception exception)
+            {
+                SkinServicePlugin.LogSource?.LogError("Skin Service update failed: " + exception);
+            }
+        }
+
+        private void HandleDrag()
+        {
+            if (Input.GetMouseButtonDown(0))
+            {
+                var localPoint = Vector2.zero;
+
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_windowRect, Input.mousePosition, null,
+                        out localPoint) &&
+                    localPoint.y >= _windowRect.rect.yMax - TitleHeight)
+                {
+                    _dragging = true;
+                    _dragOffset = _windowRect.anchoredPosition - localPoint;
+                }
+            }
+
+            if (_dragging && Input.GetMouseButton(0))
+            {
+                var localPoint = Vector2.zero;
+
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_windowRect, Input.mousePosition, null,
+                        out localPoint))
+                {
+                    _windowRect.anchoredPosition = ClampToScreen(localPoint + _dragOffset);
+                }
+            }
+
+            if (Input.GetMouseButtonUp(0))
+                _dragging = false;
+        }
+
+        #endregion
+
+        #region Public API
 
         public void Toggle()
         {
-            SkinServicePlugin.Log.LogInfo("Toggle called, activeInHierarchy=" + gameObject.activeInHierarchy +
-                                          ", State=" + State);
-
-            if (!gameObject.activeInHierarchy)
-            {
-                SkinServicePlugin.Log.LogWarning("View is inactive, activating UI root");
-
-                var publicRoot = SkinServiceModel.Instance.SkinServicePublic;
-
-                if (publicRoot != null)
-                    publicRoot.SetActive(true);
-
-                gameObject.SetActive(true);
-            }
-
-            State = !State;
-        }
-
-        private void UpdateLocalized()
-        {
-            skinServiceName.text = Helpers.LocalizedHelper.Instance.Localized("SkinService");
-        }
-
-        private void UpdateSkinService()
-        {
-            SkinServiceModel.Instance.LoadCustomNames();
-            SkinServiceModel.Instance.LoadServerVoices();
-
-            UpdateSkin(bodySkin, EBodyModelPart.Body);
-            UpdateSkin(feetSkin, EBodyModelPart.Feet);
-            UpdateSkin(headSkin, EBodyModelPart.Head);
-            UpdateSkin(handsSkin, EBodyModelPart.Hands);
-            UpdateVoice(voice);
-        }
-
-        private void SaveSelection()
-        {
-            var settings = SettingsModel.Instance;
-
-            settings.KeyLastBodyIndex.Value = bodySkin.CurrentIndex;
-            settings.KeyLastFeetIndex.Value = feetSkin.CurrentIndex;
-            settings.KeyLastHeadIndex.Value = headSkin.CurrentIndex;
-            settings.KeyLastHandsIndex.Value = handsSkin.CurrentIndex;
-            settings.KeyLastVoiceIndex.Value = voice.CurrentIndex;
-            settings.KeyLastOtherPlayerIndex.Value = otherPlayer.CurrentIndex;
-        }
-
-        private void RestoreSelection()
-        {
-            var settings = SettingsModel.Instance;
-            var model = SkinServiceModel.Instance;
-
-            ApplySavedIndex(bodySkin, settings.KeyLastBodyIndex.Value, model.BodySkins?.Length ?? 0);
-            ApplySavedIndex(feetSkin, settings.KeyLastFeetIndex.Value, model.FeetSkins?.Length ?? 0);
-            ApplySavedIndex(headSkin, settings.KeyLastHeadIndex.Value, model.HeadSkins?.Length ?? 0);
-            ApplySavedIndex(handsSkin, settings.KeyLastHandsIndex.Value, model.HandsSkins?.Length ?? 0);
-            ApplySavedIndex(voice, settings.KeyLastVoiceIndex.Value, model.Voices?.Length ?? 0);
-            ApplySavedIndex(otherPlayer, settings.KeyLastOtherPlayerIndex.Value,
-                model.OtherPlayerSkinList.Count);
-        }
-
-        private static void ApplySavedIndex(SkinServiceConfig config, int index, int optionCount)
-        {
-            if (index >= 0 && index < optionCount)
-                config.CurrentIndex = index;
-        }
-
-        private static void ChangeAllOtherSkin(int bodySkinIndex, int feetSkinIndex,
-            int headSkinIndex, int handsSkinIndex)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (!skinServiceModel.TryGetFullSkinModel(bodySkinIndex, feetSkinIndex, headSkinIndex, handsSkinIndex,
-                    out var bodySkin, out var feetSkin, out var headSkin, out var handsSkin))
+            if (!EnsureBuilt())
                 return;
 
-            foreach (var playerSkinModel in skinServiceModel.OtherPlayerSkinList)
-            {
-                InitSkin(playerSkinModel, bodySkin, feetSkin, headSkin, handsSkin);
-            }
+            if (_visible)
+                Hide();
+            else
+                Show();
         }
 
-        private static void ChangeOtherSkin(int otherPlayerIndex, int bodySkinIndex, int feetSkinIndex,
-            int headSkinIndex, int handsSkinIndex)
+        public void Show()
         {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (skinServiceModel.TryGetFullSkinModel(bodySkinIndex, feetSkinIndex, headSkinIndex, handsSkinIndex,
-                    out var bodySkin, out var feetSkin, out var headSkin, out var handsSkin) &&
-                skinServiceModel.TryGetOtherPlayerSkinModel(otherPlayerIndex, out var playerSkinModel))
-            {
-                InitSkin(playerSkinModel, bodySkin, feetSkin, headSkin, handsSkin);
-            }
-        }
-
-        private static void ChangeSelfSkin(int bodySkinIndex, int feetSkinIndex, int headSkinIndex, int handsSkinIndex,
-            bool isScav)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (!skinServiceModel.TryGetFullSkinModel(bodySkinIndex, feetSkinIndex, headSkinIndex, handsSkinIndex,
-                    out var bodySkin, out var feetSkin, out var headSkin, out var handsSkin))
+            if (!_built || _visible)
                 return;
 
-            RequestSkin(bodySkin.Id, feetSkin.Id, headSkin.Id, handsSkin.Id, isScav);
-            InitSkin(isScav ? skinServiceModel.ScavPlayerSkin : skinServiceModel.CurrentPlayerSkin, bodySkin,
-                feetSkin, headSkin, handsSkin);
+            _visible = true;
+
+            if (_titleLabel != null)
+                _titleLabel.text = LocalizedHelper.Instance.Localized("SkinService");
+
+            SaveCursorState();
+            KeepCursorVisible();
+            BlockPlayerInput();
+
+            _windowRect.anchoredPosition = ClampToScreen(Settings.KeyDefaultPosition.Value);
+
+            Model?.EnsureCatalog();
+            Model?.LoadCustomNames();
+            Model?.LoadServerVoices();
+            Model?.RefreshFromGameWorld();
+
+            SyncSelectionFromProfile();
+
+            _nextPlayerRefresh = Time.unscaledTime + 1f;
+
+            _window.SetActive(true);
+            _picker.SetActive(false);
+
+            UpdateStatus(string.Empty);
         }
 
-        private static void RequestSkin(object bodySkinId, object feetSkinId,
-            object headSkinId, object handsSkinId, bool isScav)
+        public void Hide()
         {
-            Compat.RequestHandlerHelper.PutJson(isScav ? "/skin-service/scav/change" : "/skin-service/pmc/change",
-                JsonConvert.SerializeObject(new
-                {
-                    bodyId = bodySkinId,
-                    feetId = feetSkinId,
-                    headId = headSkinId,
-                    handsId = handsSkinId
-                }));
-        }
-
-        private static async void InitSkin(PlayerSkinModel playerSkinModel, SkinModel bodySkinModel,
-            SkinModel feetSkinModel,
-            SkinModel headSkinModel, SkinModel handsSkinModel)
-        {
-            playerSkinModel.Customization[EBodyModelPart.Body] = bodySkinModel.Id;
-            playerSkinModel.Customization[EBodyModelPart.Feet] = feetSkinModel.Id;
-            playerSkinModel.Customization[EBodyModelPart.Head] = headSkinModel.Id;
-            playerSkinModel.Customization[EBodyModelPart.Hands] = handsSkinModel.Id;
-
-            if (playerSkinModel.Player == null)
+            if (!_built || !_visible)
                 return;
 
-            var resourceKeyList = new List<ResourceKey>
+            _visible = false;
+
+            SaveSelection();
+
+            _window.SetActive(false);
+            _picker.SetActive(false);
+
+            RestoreCursorState();
+            RestorePlayerInput();
+        }
+
+        public void UpdateStatus(string message)
+        {
+            if (_statusLabel != null)
+                _statusLabel.text = message ?? string.Empty;
+        }
+
+        #endregion
+
+        #region Build
+
+        private void Build()
+        {
+            if (_built)
+                return;
+
+            var canvasObject = new GameObject("SkinServicePublic");
+            DontDestroyOnLoad(canvasObject);
+
+            var canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = Settings != null ? Settings.KeySortingOrder.Value : 29997;
+
+            var scaler = canvasObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
+
+            canvasObject.AddComponent<GraphicRaycaster>();
+
+            EnsureEventSystem(canvasObject.transform);
+
+            _canvasObject = canvasObject;
+
+            BuildWindow(canvasObject.transform);
+            BuildPicker(canvasObject.transform);
+
+            _window.SetActive(false);
+            _picker.SetActive(false);
+
+            _built = true;
+
+            var model = Model;
+
+            if (model != null)
+                model.StatusChanged += UpdateStatus;
+
+            SkinServicePlugin.LogSource?.LogInfo("Skin Service window built");
+        }
+
+        private static void EnsureEventSystem(Transform parent)
+        {
+            if (EventSystem.current != null)
+                return;
+
+            var eventSystemObject = new GameObject("SkinServiceEventSystem");
+            eventSystemObject.transform.SetParent(parent, false);
+
+            eventSystemObject.AddComponent<EventSystem>();
+            eventSystemObject.AddComponent<StandaloneInputModule>();
+
+            DontDestroyOnLoad(eventSystemObject);
+        }
+
+        private void BuildWindow(Transform parent)
+        {
+            _window = UiFactory.Panel("SkinServiceWindow", parent, UiFactory.WindowColor);
+
+            _windowRect = _window.GetComponent<RectTransform>();
+            _windowRect.anchorMin = new Vector2(0.5f, 0.5f);
+            _windowRect.anchorMax = new Vector2(0.5f, 0.5f);
+            _windowRect.pivot = new Vector2(0.5f, 0.5f);
+            _windowRect.sizeDelta = new Vector2(WindowWidth, WindowHeight);
+            _windowRect.anchoredPosition = Vector2.zero;
+
+            _titleLabel = UiFactory.Text("Title", _window.transform,
+                LocalizedHelper.Instance.Localized("SkinService"), 22f, TextAlignmentOptions.MidlineLeft);
+            UiFactory.Place(_titleLabel.gameObject, 14f, 8f, 380f, 32f);
+
+            var close = UiFactory.Button("Close", _window.transform, "X", Hide);
+            UiFactory.Place(close.gameObject, WindowWidth - 46f, 8f, 32f, 32f);
+
+            BuildRows();
+
+            BuildActions();
+
+            _statusLabel = UiFactory.Text("Status", _window.transform, string.Empty, 14f,
+                TextAlignmentOptions.MidlineLeft);
+            UiFactory.Place(_statusLabel.gameObject, 14f, WindowHeight - 34f, ContentWidth, 24f);
+        }
+
+        private void BuildRows()
+        {
+            var parts = new[]
             {
-                bodySkinModel.Prefab,
-                feetSkinModel.Prefab,
-                headSkinModel.Prefab,
-                handsSkinModel.Prefab
+                EBodyModelPart.Body, EBodyModelPart.Feet, EBodyModelPart.Head, EBodyModelPart.Hands,
+                EBodyModelPart.Voice
             };
 
-            if (!string.IsNullOrEmpty(handsSkinModel.WatchPrefab.path))
+            var y = FirstRowY;
+
+            foreach (var part in parts)
             {
-                resourceKeyList.Add(handsSkinModel.WatchPrefab);
+                var bodyPart = part;
+                var row = BuildRow(_window.transform, part.ToString(), y, () => OpenPicker(bodyPart));
+
+                _rows[part] = row;
+
+                y += RowHeight + RowSpacing;
             }
 
-            await LoadBundlesAndCreatePools(resourceKeyList.ToArray());
-
-            await ReflectionModel.Instance.PlayerBodyInit(playerSkinModel.PlayerBody, playerSkinModel.Customization,
-                playerSkinModel.Equipment, playerSkinModel.ItemInHands, LayerMask.NameToLayer("Player"),
-                playerSkinModel.Side);
-
-            playerSkinModel.PlayerBody.UpdatePlayerRenders(playerSkinModel.PointOfView, playerSkinModel.Side);
+            _otherPlayerRow = BuildRow(_window.transform, "Other Player", y, OpenOtherPlayerPicker);
         }
 
-        private static void ChangeOtherVoice(int otherPlayerIndex, int voiceIndex)
+        private RowControl BuildRow(Transform parent, string labelText, float y, Action onClick)
         {
-            var skinServiceModel = SkinServiceModel.Instance;
+            var label = UiFactory.Text(labelText + " Label", parent, labelText, 16f,
+                TextAlignmentOptions.MidlineLeft);
+            UiFactory.Place(label.gameObject, 14f, y + 4f, LabelWidth, RowHeight - 8f);
 
-            if (skinServiceModel.TryGetVoiceModel(voiceIndex, out var voiceModel) &&
-                skinServiceModel.TryGetOtherPlayerSkinModel(otherPlayerIndex, out var playerSkinModel))
-            {
-                InitVoice(playerSkinModel, voiceModel);
-            }
+            var button = UiFactory.Button(labelText + " Value", parent, "-", onClick);
+            UiFactory.Place(button.gameObject, 14f + LabelWidth, y, ContentWidth - LabelWidth - 14f, RowHeight);
+
+            return new RowControl { ValueButton = button, Index = -1 };
         }
 
-        private static void ChangeAllOtherVoice(int voiceIndex)
+        private void BuildActions()
         {
-            var skinServiceModel = SkinServiceModel.Instance;
+            var y = WindowHeight - 112f;
 
-            if (!skinServiceModel.TryGetVoiceModel(voiceIndex, out var voiceModel))
+            var applyPmc = UiFactory.Button("Apply PMC", _window.transform, "Apply to PMC",
+                () => ApplyToSelf(false));
+            UiFactory.Place(applyPmc.gameObject, 14f, y, 240f, 32f);
+
+            var applyScav = UiFactory.Button("Apply Scav", _window.transform, "Apply to Scav",
+                () => ApplyToSelf(true));
+            UiFactory.Place(applyScav.gameObject, 14f + 248f, y, 240f, 32f);
+
+            y += 40f;
+
+            var applyOther = UiFactory.Button("Apply Other", _window.transform, "Apply to Selected Player",
+                () => ApplyToOther(false));
+            UiFactory.Place(applyOther.gameObject, 14f, y, ContentWidth - 14f, 32f);
+
+            y += 40f;
+
+            var applyAll = UiFactory.Button("Apply All", _window.transform, "Apply to All Other Players",
+                () => ApplyToOther(true));
+            UiFactory.Place(applyAll.gameObject, 14f, y, ContentWidth - 14f, 32f);
+        }
+
+        private void BuildPicker(Transform parent)
+        {
+            _picker = UiFactory.Panel("SkinServicePicker", parent, UiFactory.PanelColor);
+
+            var rect = _picker.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(WindowWidth, WindowHeight);
+            rect.anchoredPosition = Vector2.zero;
+
+            _pickerTitle = UiFactory.Text("Picker Title", _picker.transform, string.Empty, 20f,
+                TextAlignmentOptions.MidlineLeft);
+            UiFactory.Place(_pickerTitle.gameObject, 14f, 8f, 380f, 32f);
+
+            var close = UiFactory.Button("Picker Close", _picker.transform, "X", ClosePicker);
+            UiFactory.Place(close.gameObject, WindowWidth - 46f, 8f, 32f, 32f);
+
+            var scrollObject = UiFactory.Create("Scroll", _picker.transform);
+            UiFactory.Place(scrollObject, 8f, 48f, WindowWidth - 16f, WindowHeight - 100f);
+
+            var scroll = scrollObject.AddComponent<ScrollRect>();
+
+            var viewport = UiFactory.Panel("Viewport", scrollObject.transform, new Color(0.02f, 0.02f, 0.02f, 1f));
+            UiFactory.Stretch(viewport, 0f, 0f, 0f, 0f);
+            viewport.AddComponent<RectMask2D>();
+
+            var content = UiFactory.Create("Content", viewport.transform);
+            var contentRect = content.GetComponent<RectTransform>();
+            contentRect.anchorMin = new Vector2(0f, 1f);
+            contentRect.anchorMax = new Vector2(1f, 1f);
+            contentRect.pivot = new Vector2(0.5f, 1f);
+            contentRect.anchoredPosition = Vector2.zero;
+            contentRect.sizeDelta = new Vector2(0f, 0f);
+
+            scroll.content = contentRect;
+            scroll.viewport = viewport.GetComponent<RectTransform>();
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 30f;
+            scroll.inertia = true;
+
+            _pickerContent = contentRect;
+        }
+
+        #endregion
+
+        #region Picker
+
+        private void OpenPicker(EBodyModelPart bodyPart)
+        {
+            var model = Model;
+
+            if (model == null)
                 return;
 
-            foreach (var playerSkinModel in skinServiceModel.OtherPlayerSkinList)
+            model.EnsureCatalog();
+
+            var skins = model.GetSkins(bodyPart);
+
+            if (skins == null || skins.Length == 0)
             {
-                InitVoice(playerSkinModel, voiceModel);
-            }
-        }
-
-        private static void ChangeSelfVoice(int voiceIndex, bool isScav)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (!skinServiceModel.TryGetVoiceModel(voiceIndex, out var voiceModel))
+                UpdateStatus("No customization items found for " + bodyPart + ".");
                 return;
-
-            RequestVoice(voiceModel.Id, isScav);
-            InitVoice(isScav ? skinServiceModel.ScavPlayerSkin : skinServiceModel.CurrentPlayerSkin, voiceModel);
-        }
-
-        private static void RequestVoice(object voice, bool isScav)
-        {
-            Compat.RequestHandlerHelper.PutJson(isScav ? "/skin-service/scav/voice/change" : "/skin-service/pmc/voice/change",
-                JsonConvert.SerializeObject(new
-                {
-                    voiceId = voice
-                }));
-        }
-
-        private static async void InitVoice(PlayerSkinModel playerSkinModel, VoiceModel voiceModel)
-        {
-            // SPT 4.1.6 stores the voice in the customization dictionary (EBodyModelPart.Voice).
-            playerSkinModel.Customization[EBodyModelPart.Voice] = voiceModel.Id;
-
-            if (playerSkinModel.Player == null)
-                return;
-
-            await LoadBundlesAndCreatePools(new[] { voiceModel.VoicePrefab });
-
-            SpeakerHelper.Init(playerSkinModel.Player.Speaker, playerSkinModel.Side, playerSkinModel.PlayerId,
-                voiceModel.Name);
-        }
-
-        private static Task LoadBundlesAndCreatePools(ResourceKey[] resources)
-        {
-            return PoolManagerClassHelper.Instance.LoadBundlesAndCreatePools(PoolManagerClassHelper.Instance.PoolManagerClass,
-                ObjectsFactory.PoolsCategory.Raid, ObjectsFactory.AssemblyType.Local, resources,
-                PoolManagerClassHelper.JobPriorityHelper.Low);
-        }
-
-        private static void UpdateSkin(SkinServiceConfig config, EBodyModelPart bodyPart)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (skinServiceModel.TryGetSkinModelArray(bodyPart, out var skinModelArray) &&
-                skinServiceModel.TryGetCurrentSkin(bodyPart, out var currentSkin))
-            {
-                config.UpdateConfig(GetLocalizationNameList(skinModelArray),
-                    FindSkinIndex(skinModelArray, currentSkin));
             }
-        }
 
-        private static void UpdateVoice(SkinServiceConfig config)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
+            var row = _rows[bodyPart];
+            var currentIndex = -1;
 
-            if (skinServiceModel.TryGetVoiceModelArray(out var voiceModelArray) &&
-                skinServiceModel.TryGetCurrentVoice(out var currentVoice))
+            if (model.TryGetCurrentSkin(bodyPart, out var currentId))
+                currentIndex = FindIndex(skins, currentId);
+
+            var entries = new List<PickerEntry>(skins.Length);
+
+            for (var i = 0; i < skins.Length; i++)
             {
-                config.UpdateConfig(GetLocalizationNameList(voiceModelArray),
-                    FindVoiceIndex(voiceModelArray, currentVoice));
+                entries.Add(new PickerEntry { Label = skins[i].LocalizationName, Index = i });
             }
-        }
 
-        private static void UpdateSkinIndex(SkinServiceConfig config, EBodyModelPart bodyPart)
-        {
-            var skinServiceModel = SkinServiceModel.Instance;
+            entries = entries.OrderBy(x => x.Label, StringComparer.OrdinalIgnoreCase).ToList();
 
-            if (skinServiceModel.TryGetSkinModelArray(bodyPart, out var skinModelArray) &&
-                skinServiceModel.TryGetCurrentSkin(bodyPart, out var currentSkin))
+            var selected = currentIndex >= 0 ? FindEntryIndex(entries, currentIndex) : -1;
+
+            if (selected < 0 && row.Index >= 0)
+                selected = FindEntryIndex(entries, row.Index);
+
+            OpenPickerList(bodyPart + " (" + skins.Length + ")", entries, index =>
             {
-                config.CurrentIndex = FindSkinIndex(skinModelArray, currentSkin);
-            }
+                row.Index = index;
+                UiFactory.SetButtonText(row.ValueButton, skins[index].LocalizationName);
+            }, selected);
         }
 
-        private static void UpdateVoiceIndex(SkinServiceConfig config)
+        private static int FindEntryIndex(List<PickerEntry> entries, int skinIndex)
         {
-            var skinServiceModel = SkinServiceModel.Instance;
-
-            if (skinServiceModel.TryGetVoiceModelArray(out var voiceModelArray) &&
-                skinServiceModel.TryGetCurrentVoice(out var currentVoice))
+            for (var i = 0; i < entries.Count; i++)
             {
-                config.CurrentIndex = FindVoiceIndex(voiceModelArray, currentVoice);
-            }
-        }
-
-        private static int FindSkinIndex(IEnumerable<SkinModel> skinModelEnumerable, object id)
-        {
-            return FindIndex(skinModelEnumerable, x => x.Id.Equals(id));
-        }
-
-        private static int FindVoiceIndex(IEnumerable<VoiceModel> skinModelEnumerable, object id)
-        {
-            return FindIndex(skinModelEnumerable, x => x.Id.Equals(id));
-        }
-
-        private static int FindIndex(IEnumerable<SkinModel> skinModelEnumerable, Func<SkinModel, bool> skinModelFunc)
-        {
-            var index = -1;
-
-            foreach (var skinModel in skinModelEnumerable)
-            {
-                index++;
-
-                if (skinModelFunc(skinModel))
-                    return index;
+                if (entries[i].Index == skinIndex)
+                    return i;
             }
 
             return -1;
         }
 
-        private static List<string> GetLocalizationNameList(IEnumerable<SkinModel> skinModelEnumerable)
+        private void OpenOtherPlayerPicker()
         {
-            return skinModelEnumerable.Select(x => x.LocalizationName).ToList();
+            var model = Model;
+
+            if (model == null)
+                return;
+
+            model.RefreshFromGameWorld();
+
+            var players = model.OtherPlayerSkinList;
+
+            if (players.Count == 0)
+            {
+                UpdateStatus("No other players in the raid.");
+                return;
+            }
+
+            var entries = new List<PickerEntry>(players.Count);
+
+            for (var i = 0; i < players.Count; i++)
+            {
+                entries.Add(new PickerEntry { Label = players[i].Nickname, Index = i });
+            }
+
+            OpenPickerList("Other Player (" + players.Count + ")", entries, index =>
+            {
+                _otherPlayerRow.Index = index;
+                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, players[index].Nickname);
+            }, _otherPlayerRow.Index);
         }
 
-#endif
+        private void OpenPickerList(string title, List<PickerEntry> entries, Action<int> onSelect,
+            int selectedIndex)
+        {
+            _pickerEntries.Clear();
+            _pickerEntries.AddRange(entries);
+            _pickerCallback = onSelect;
+
+            _pickerTitle.text = title;
+
+            foreach (Transform child in _pickerContent)
+            {
+                Destroy(child.gameObject);
+            }
+
+            var position = 0f;
+
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var index = i;
+                var label = entries[i].Label;
+
+                if (string.IsNullOrEmpty(label))
+                    label = "(unnamed)";
+
+                var button = UiFactory.Button("Item " + i, _pickerContent, label, () =>
+                {
+                    _pickerCallback?.Invoke(index);
+                    ClosePicker();
+                });
+
+                UiFactory.PlaceTopStretchX(button.gameObject, position, PickerItemHeight - 2f);
+
+                if (i == selectedIndex)
+                {
+                    var colors = button.colors;
+                    colors.normalColor = UiFactory.ButtonHighlightColor;
+                    button.colors = colors;
+                }
+
+                position += PickerItemHeight;
+            }
+
+            _pickerContent.sizeDelta = new Vector2(0f, position);
+
+            _picker.SetActive(true);
+            _picker.transform.SetAsLastSibling();
+        }
+
+        private void ClosePicker()
+        {
+            _pickerCallback = null;
+            _picker.SetActive(false);
+        }
+
+        #endregion
+
+        #region Apply
+
+        private Selection GetSelection()
+        {
+            var model = Model;
+
+            if (model == null)
+                return null;
+
+            return new Selection
+            {
+                Body = model.GetSkin(EBodyModelPart.Body, GetIndex(EBodyModelPart.Body)),
+                Feet = model.GetSkin(EBodyModelPart.Feet, GetIndex(EBodyModelPart.Feet)),
+                Head = model.GetSkin(EBodyModelPart.Head, GetIndex(EBodyModelPart.Head)),
+                Hands = model.GetSkin(EBodyModelPart.Hands, GetIndex(EBodyModelPart.Hands)),
+                Voice = model.GetSkin(EBodyModelPart.Voice, GetIndex(EBodyModelPart.Voice))
+            };
+        }
+
+        private int GetIndex(EBodyModelPart bodyPart)
+        {
+            return _rows.TryGetValue(bodyPart, out var row) ? row.Index : -1;
+        }
+
+        private void ApplyToSelf(bool isScav)
+        {
+            var selection = GetSelection();
+
+            if (selection == null)
+                return;
+
+            Model?.ApplyToSelf(selection, isScav);
+        }
+
+        private void ApplyToOther(bool all)
+        {
+            var selection = GetSelection();
+
+            if (selection == null)
+                return;
+
+            if (all)
+                Model?.ApplyToAllOtherPlayers(selection);
+            else
+                Model?.ApplyToOtherPlayer(_otherPlayerRow.Index, selection);
+        }
+
+        #endregion
+
+        #region Selection sync
+
+        private void SyncSelectionFromProfile()
+        {
+            var model = Model;
+
+            if (model == null)
+                return;
+
+            model.EnsureCatalog();
+
+            foreach (var pair in _rows)
+            {
+                var bodyPart = pair.Key;
+                var row = pair.Value;
+                var skins = model.GetSkins(bodyPart);
+
+                if (skins == null || skins.Length == 0)
+                {
+                    UiFactory.SetButtonText(row.ValueButton, "-");
+                    row.Index = -1;
+                    continue;
+                }
+
+                var index = -1;
+
+                if (model.TryGetCurrentSkin(bodyPart, out var currentId))
+                    index = FindIndex(skins, currentId);
+
+                if (index < 0)
+                    index = GetSavedIndex(bodyPart);
+
+                if (index < 0 || index >= skins.Length)
+                    index = 0;
+
+                row.Index = index;
+                UiFactory.SetButtonText(row.ValueButton, skins[index].LocalizationName);
+            }
+
+            if (model.OtherPlayerSkinList.Count > 0)
+            {
+                var index = Settings.KeyLastOtherPlayerIndex.Value;
+
+                if (index < 0 || index >= model.OtherPlayerSkinList.Count)
+                    index = 0;
+
+                _otherPlayerRow.Index = index;
+                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, model.OtherPlayerSkinList[index].Nickname);
+            }
+            else
+            {
+                _otherPlayerRow.Index = -1;
+                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, "-");
+            }
+        }
+
+        private static int FindIndex(SkinModel[] skins, MongoID id)
+        {
+            for (var i = 0; i < skins.Length; i++)
+            {
+                if (skins[i].Id == id)
+                    return i;
+            }
+
+            return -1;
+        }
+
+        private static int GetSavedIndex(EBodyModelPart bodyPart)
+        {
+            var settings = Settings;
+
+            if (settings == null)
+                return -1;
+
+            return bodyPart switch
+            {
+                EBodyModelPart.Body => settings.KeyLastBodyIndex.Value,
+                EBodyModelPart.Feet => settings.KeyLastFeetIndex.Value,
+                EBodyModelPart.Head => settings.KeyLastHeadIndex.Value,
+                EBodyModelPart.Hands => settings.KeyLastHandsIndex.Value,
+                EBodyModelPart.Voice => settings.KeyLastVoiceIndex.Value,
+                _ => -1
+            };
+        }
+
+        private void SaveSelection()
+        {
+            var settings = Settings;
+
+            if (settings == null)
+                return;
+
+            settings.KeyLastBodyIndex.Value = GetIndex(EBodyModelPart.Body);
+            settings.KeyLastFeetIndex.Value = GetIndex(EBodyModelPart.Feet);
+            settings.KeyLastHeadIndex.Value = GetIndex(EBodyModelPart.Head);
+            settings.KeyLastHandsIndex.Value = GetIndex(EBodyModelPart.Hands);
+            settings.KeyLastVoiceIndex.Value = GetIndex(EBodyModelPart.Voice);
+            settings.KeyLastOtherPlayerIndex.Value = _otherPlayerRow.Index;
+        }
+
+        #endregion
+
+        #region Cursor and helpers
+
+        /// <summary>
+        ///     Stops the raid input map while the window is open, so clicking a button does not
+        ///     fire the weapon.
+        /// </summary>
+        private void BlockPlayerInput()
+        {
+            try
+            {
+                _savedIgnoreInput = GamePlayerOwner.IgnoreInput;
+                GamePlayerOwner.SetIgnoreInput(true);
+                _inputBlocked = true;
+            }
+            catch (Exception exception)
+            {
+                SkinServicePlugin.LogSource?.LogWarning("Could not block player input: " + exception.Message);
+                _inputBlocked = false;
+            }
+        }
+
+        private void RestorePlayerInput()
+        {
+            if (!_inputBlocked)
+                return;
+
+            try
+            {
+                GamePlayerOwner.SetIgnoreInput(_savedIgnoreInput);
+            }
+            catch (Exception exception)
+            {
+                SkinServicePlugin.LogSource?.LogWarning("Could not restore player input: " + exception.Message);
+            }
+
+            _inputBlocked = false;
+        }
+
+        private void SaveCursorState()
+        {
+            if (_cursorSaved)
+                return;
+
+            _savedLockMode = Cursor.lockState;
+            _savedCursorVisible = Cursor.visible;
+            _cursorSaved = true;
+        }
+
+        private void KeepCursorVisible()
+        {
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+        }
+
+        private void RestoreCursorState()
+        {
+            if (!_cursorSaved)
+                return;
+
+            Cursor.visible = _savedCursorVisible;
+            Cursor.lockState = _savedLockMode;
+            _cursorSaved = false;
+        }
+
+        private Vector2 ClampToScreen(Vector2 position)
+        {
+            var canvas = _canvasObject != null ? _canvasObject.GetComponent<Canvas>() : null;
+            var scaleFactor = canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+
+            var maxX = Mathf.Max(0f, Screen.width / scaleFactor * 0.5f - WindowWidth * 0.5f);
+            var maxY = Mathf.Max(0f, Screen.height / scaleFactor * 0.5f - WindowHeight * 0.5f);
+
+            position.x = Mathf.Clamp(position.x, -maxX, maxX);
+            position.y = Mathf.Clamp(position.y, -maxY, maxY);
+
+            return position;
+        }
+
+        #endregion
     }
 }

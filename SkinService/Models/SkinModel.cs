@@ -1,5 +1,3 @@
-#if !UNITY_EDITOR
-
 using System;
 using System.IO;
 using EFT;
@@ -8,11 +6,31 @@ namespace SkinService.Models
 {
     internal class SkinModel
     {
-        public readonly object Id;
+        public readonly MongoID Id;
 
         public readonly string Name;
 
         public readonly string NameLocalizationKey;
+
+        public readonly ResourceKey Prefab;
+
+        public readonly ResourceKey WatchPrefab;
+
+        public readonly EBodyModelPart BodyPart;
+
+        public readonly bool IsVoice;
+
+        public SkinModel(MongoID id, string name, string nameLocalizationKey, ResourceKey prefab,
+            ResourceKey watchPrefab, EBodyModelPart bodyPart, bool isVoice = false)
+        {
+            Id = id;
+            Name = name;
+            NameLocalizationKey = nameLocalizationKey;
+            Prefab = prefab;
+            WatchPrefab = watchPrefab;
+            BodyPart = bodyPart;
+            IsVoice = isVoice;
+        }
 
         public string LocalizationName
         {
@@ -48,9 +66,11 @@ namespace SkinService.Models
 
                 // Hands/voices do not always have a localized name; the bundle name is a
                 // readable identifier (e.g. hands_usec_aggressor -> Hands usec aggressor).
-                if (Prefab != null && !string.IsNullOrEmpty(Prefab.path))
+                var prefabPath = Prefab?.path;
+
+                if (!string.IsNullOrEmpty(prefabPath))
                 {
-                    var bundleName = Path.GetFileNameWithoutExtension(Prefab.path);
+                    var bundleName = Path.GetFileNameWithoutExtension(prefabPath);
 
                     if (bundleName.EndsWith(".skin", StringComparison.OrdinalIgnoreCase))
                         bundleName = bundleName.Substring(0, bundleName.Length - 5);
@@ -59,7 +79,7 @@ namespace SkinService.Models
                         return Prettify(bundleName);
                 }
 
-                return Id?.ToString() ?? string.Empty;
+                return Id.ToString();
             }
         }
 
@@ -88,21 +108,5 @@ namespace SkinService.Models
 
             return char.ToUpperInvariant(text[0]) + text.Substring(1);
         }
-
-        public readonly ResourceKey Prefab;
-
-        public readonly ResourceKey WatchPrefab;
-
-        public SkinModel(object id, string name, string nameLocalizationKey, ResourceKey prefab,
-            ResourceKey watchPrefab)
-        {
-            Id = id;
-            Name = name;
-            NameLocalizationKey = nameLocalizationKey;
-            Prefab = prefab;
-            WatchPrefab = watchPrefab;
-        }
     }
 }
-
-#endif

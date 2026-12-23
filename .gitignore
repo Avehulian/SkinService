@@ -366,3 +366,7 @@ References/EFT/
 
 # Generated release output
 Release/
+
+# Build output
+SkinService.zip
+Output/
