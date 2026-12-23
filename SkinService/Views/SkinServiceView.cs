@@ -69,9 +69,17 @@ namespace SkinService.Views
 
         private TextMeshProUGUI _titleLabel;
 
-        private readonly List<PickerEntry> _pickerEntries = new();
+        private readonly List<PickerEntry> _pickerAllEntries = new();
+
+        private ScrollRect _pickerScroll;
 
         private Action<int> _pickerCallback;
+
+        private string _pickerFilter = string.Empty;
+
+        private string _pickerTitleBase = string.Empty;
+
+        private int _pickerSelectedIndex = -1;
 
         private bool _visible;
 
@@ -159,6 +167,9 @@ namespace SkinService.Views
 
                 KeepCursorVisible();
                 HandleDrag();
+
+                if (_picker != null && _picker.activeSelf)
+                    HandlePickerInput();
 
                 if (Time.unscaledTime >= _nextPlayerRefresh)
                 {
@@ -462,6 +473,7 @@ namespace SkinService.Views
             scroll.scrollSensitivity = 30f;
             scroll.inertia = true;
 
+            _pickerScroll = scroll;
             _pickerContent = contentRect;
         }
 
@@ -506,10 +518,10 @@ namespace SkinService.Views
             if (selected < 0 && row.Index >= 0)
                 selected = FindEntryIndex(entries, row.Index);
 
-            OpenPickerList(bodyPart + " (" + skins.Length + ")", entries, index =>
+            OpenPickerList(bodyPart.ToString(), skins.Length, entries, skinIndex =>
             {
-                row.Index = index;
-                UiFactory.SetButtonText(row.ValueButton, skins[index].LocalizationName);
+                row.Index = skinIndex;
+                UiFactory.SetButtonText(row.ValueButton, skins[skinIndex].LocalizationName);
             }, selected);
         }
 
@@ -548,64 +560,125 @@ namespace SkinService.Views
                 entries.Add(new PickerEntry { Label = players[i].Nickname, Index = i });
             }
 
-            OpenPickerList("Other Player (" + players.Count + ")", entries, index =>
+            OpenPickerList("Other Player", players.Count, entries, playerIndex =>
             {
-                _otherPlayerRow.Index = index;
-                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, players[index].Nickname);
+                _otherPlayerRow.Index = playerIndex;
+                UiFactory.SetButtonText(_otherPlayerRow.ValueButton, players[playerIndex].Nickname);
             }, _otherPlayerRow.Index);
         }
 
-        private void OpenPickerList(string title, List<PickerEntry> entries, Action<int> onSelect,
+        private void OpenPickerList(string title, int total, List<PickerEntry> entries, Action<int> onSelect,
             int selectedIndex)
         {
-            _pickerEntries.Clear();
-            _pickerEntries.AddRange(entries);
+            _pickerTitleBase = title + " (" + total + ")";
+            _pickerAllEntries.Clear();
+            _pickerAllEntries.AddRange(entries);
             _pickerCallback = onSelect;
+            _pickerSelectedIndex = selectedIndex;
+            _pickerFilter = string.Empty;
 
-            _pickerTitle.text = title;
+            RebuildPickerList();
 
+            _picker.SetActive(true);
+            _picker.transform.SetAsLastSibling();
+        }
+
+        /// <summary>
+        ///     Type-to-filter while the list is open. Backspace removes a character, Escape closes.
+        /// </summary>
+        private void HandlePickerInput()
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                ClosePicker();
+                return;
+            }
+
+            var input = Input.inputString;
+
+            if (string.IsNullOrEmpty(input))
+                return;
+
+            var changed = false;
+
+            foreach (var character in input)
+            {
+                if (character == '\b')
+                {
+                    if (_pickerFilter.Length > 0)
+                    {
+                        _pickerFilter = _pickerFilter.Substring(0, _pickerFilter.Length - 1);
+                        changed = true;
+                    }
+                }
+                else if (!char.IsControl(character))
+                {
+                    _pickerFilter += character;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                RebuildPickerList();
+        }
+
+        private void RebuildPickerList()
+        {
             foreach (Transform child in _pickerContent)
             {
+                child.gameObject.SetActive(false);
                 Destroy(child.gameObject);
             }
 
+            var filter = _pickerFilter;
+            var shown = 0;
             var position = 0f;
 
-            for (var i = 0; i < entries.Count; i++)
+            const int maxRows = 400;
+
+            for (var i = 0; i < _pickerAllEntries.Count && shown < maxRows; i++)
             {
-                var index = i;
-                var label = entries[i].Label;
+                var entry = _pickerAllEntries[i];
+                var label = string.IsNullOrEmpty(entry.Label) ? "(unnamed)" : entry.Label;
 
-                if (string.IsNullOrEmpty(label))
-                    label = "(unnamed)";
+                if (filter.Length > 0 && label.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
 
-                var button = UiFactory.Button("Item " + i, _pickerContent, label, () =>
+                var itemIndex = entry.Index;
+
+                var button = UiFactory.Button("Item " + shown, _pickerContent, label, () =>
                 {
-                    _pickerCallback?.Invoke(index);
+                    _pickerCallback?.Invoke(itemIndex);
                     ClosePicker();
                 });
 
                 UiFactory.PlaceTopStretchX(button.gameObject, position, PickerItemHeight - 2f);
 
-                if (i == selectedIndex)
+                if (itemIndex == _pickerSelectedIndex)
                 {
                     var colors = button.colors;
                     colors.normalColor = UiFactory.ButtonHighlightColor;
                     button.colors = colors;
                 }
 
+                shown++;
                 position += PickerItemHeight;
             }
 
             _pickerContent.sizeDelta = new Vector2(0f, position);
 
-            _picker.SetActive(true);
-            _picker.transform.SetAsLastSibling();
+            _pickerTitle.text = filter.Length > 0
+                ? _pickerTitleBase + "  [" + shown + " matches, filter: " + filter + "]"
+                : _pickerTitleBase + "  [" + shown + "]";
+
+            if (_pickerScroll != null)
+                _pickerScroll.verticalNormalizedPosition = 1f;
         }
 
         private void ClosePicker()
         {
             _pickerCallback = null;
+            _pickerFilter = string.Empty;
             _picker.SetActive(false);
         }
 
